@@ -1,9 +1,10 @@
 #!/bin/bash
-# 'setup-codex.sh' - link the Codex config and authored agent assets from this
-# repo into ~/.codex.
+# 'setup-codex.sh' - install shared Codex settings and link authored agent
+# assets from this repo into ~/.codex.
 #
-# Idempotent. Existing symlinks are replaced. Existing real files and
-# directories are moved into ~/.codex_old first, so local state is preserved.
+# Idempotent. Codex config is a real local file; setup refreshes its shared
+# settings and keeps host-specific tables. Other assets are linked as before;
+# existing real files and directories are moved into ~/.codex_old.
 
 set -eu
 
@@ -36,7 +37,8 @@ link_path() {
   echo "linked $dest -> $src"
 }
 
-link_path "$repo/codexConfig.toml" "$codex/config.toml" "$olddir/config.toml"
+python3 "$repo/scripts/install-codex-config.py" \
+  "$repo/codexConfig.toml" "$codex/config.toml" "$olddir/config.toml"
 link_path "$repo/agents/output-styles" "$codex/output-styles" "$olddir/output-styles"
 link_path "$repo/agents/output-styles/writelikeme.md" "$codex/AGENTS.md" "$olddir/AGENTS.md"
 
