@@ -373,3 +373,19 @@ vim.api.nvim_create_autocmd("BufModifiedSet", {
   group = grp,
   callback = function() vim.cmd("redrawtabline") end,
 })
+
+-- `nvim a b c` only ever fires BufEnter for the first file; the rest land in the
+-- arglist as unloaded buffers that the tabline would never hear about. Seed from
+-- argv instead, in the order they were named. Directory args (`nvim .`) are the
+-- file explorer rather than a file, so they're skipped.
+vim.api.nvim_create_autocmd("VimEnter", {
+  group = grp,
+  callback = function()
+    for _, a in ipairs(vim.fn.argv()) do
+      if vim.fn.isdirectory(a) == 0 then
+        add_tab(vim.fn.fnamemodify(a, ":p"))
+      end
+    end
+    vim.cmd("redrawtabline")
+  end,
+})
