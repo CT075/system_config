@@ -6,11 +6,7 @@ format = """
 $username\
 $hostname\
 $directory\
-${custom.jj_change}\
-${custom.git_branch}\
-${custom.git_commit}\
-${custom.git_state}\
-$git_status\
+$vcs\
 $python\
 $shell\
 $fill\
@@ -35,28 +31,17 @@ symbol = 'py '
 detect_extensions = []
 pyenv_version_name = true
 
-[git_commit]
-disabled = true
+[vcs]
+# jj first: a colocated repo has a .git too, so git-first would always win there
+order = ["jj", "git"]
+# starship's defaults minus the metrics modules
+git_modules = "$git_branch$git_commit$git_state$git_status"
+jj_modules = "$jj_change$jj_bookmark$jj_status"
 
-[custom.git_commit]
-when = "! jj --ignore-working-copy root"
-command = "starship module git_commit"
-style = ""
-description = "Only show git_commit if we're not in a jj repo"
+[jj_change]
+format = 'on $change '
+change_hash_length = 8
 
-[git_branch]
-disabled = true
-
-[custom.git_branch]
-when = "! jj --ignore-working-copy root"
-command = "starship module git_branch"
-description = "Only show git_branch if we're not in a jj repo"
-style = ""
-
-[custom.jj_change]
-when = "jj --ignore-working-copy root"
-command = """
-  jj log --revisions @ --no-graph --ignore-working-copy --color always --limit 1 \
-    --template 'change_id.shortest(8)'
-"""
-format = 'on [$output]($style) '
+[jj_bookmark]
+# default minus the leading "on ", which jj_change already prints
+format = '[$symbol$bookmark(@$remote)$diverged( \(+$overflow_count others\))]($style) '

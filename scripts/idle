@@ -39,7 +39,12 @@
 #
 # The lock/unlock hooks are what make `loginctl lock-session` work. They go away
 # with the daemon, which is why locking the session does nothing while
-# presentation mode is on.
+# presentation mode is on or audio is playing.
+#
+# `start` declines while audio is playing. ~/.config/sway/idle-audio stops
+# swayidle when playback starts and starts it again when playback ends, so a
+# start in between, from a sway reload or `present off`, would bring the lock
+# back mid-song. A missing idle-audio fails the check and starts as normal.
 
 set -eu
 
@@ -47,8 +52,9 @@ usage() {
   cat >&2 <<USAGE
 usage: idle start | stop | restart | status
 
-  start    run swayidle if it isn't already. Called from sway's
-           40-autostart.conf and from \`present off\`.
+  start    run swayidle if it isn't already and no audio is playing.
+           Called from sway's 40-autostart.conf, from \`present off\` and
+           from idle-audio.
   stop     kill it. Called from \`present on\`; nothing else should.
   restart  stop then start, for picking up an edit to this file without a
            sway reload.
@@ -61,6 +67,9 @@ start() {
   # -x so a stray `swayidle-something` in the process table doesn't read as a
   # running daemon.
   if pgrep -x swayidle >/dev/null 2>&1; then
+    return 0
+  fi
+  if ~/.config/sway/idle-audio playing 2>/dev/null; then
     return 0
   fi
 

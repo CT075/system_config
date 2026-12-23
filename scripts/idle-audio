@@ -1,0 +1,124 @@
+#!/bin/bash
+# Hold the idle chain off while audio is playing, by stopping swayidle when
+# playback starts and starting it again when playback stops.
+#
+# This replaces sway-audio-idle-inhibit, which stopped working without saying so
+# on the move to sway 1.11. Its 0.1.x releases hang a wayland idle inhibitor off
+# a bare surface, and sway now treats an inhibitor with no window behind it as
+# invisible and ignores it. 0.2.0 moved to a logind idle lock instead, which
+# swayidle 1.9 is meant to pick up from logind's BlockInhibited property, but
+# reading that property fails here with EINVAL. Stopping the daemon is what
+# ~/.config/sway/present already does, so it has no edge that isn't already
+# lived with: `loginctl lock-session` does nothing while audio plays, and $mod+x
+# still locks.
+#
+# Restarting swayidle restarts its clock, so the screen locks fifteen minutes
+# after the audio ends rather than fifteen minutes after you last touched
+# anything.
+#
+# "Playing" means a sink is producing actual sound, measured off its monitor.
+# A sink in RUNNING isn't enough, because RUNNING only means a stream is open,
+# and Vivaldi keeps its output stream open and silent long after a video is
+# paused. Microphone streams don't count at all, unlike in
+# sway-audio-idle-inhibit, because an open GNOME Settings sound panel holds a
+# peak-detect stream on the mic for as long as it's open.
+#
+# Presentation mode wins in both directions. Playback stopping mid-talk doesn't
+# restart swayidle, because the presenting file says swayidle is meant to be
+# down. Leaving presentation mode while audio plays doesn't start it either,
+# because `idle start` asks `idle-audio playing` first and declines.
+
+set -eu
+
+IDLE=~/.config/sway/idle
+PRESENTING=${XDG_RUNTIME_DIR:?}/presenting
+
+usage() {
+  cat >&2 <<USAGE
+usage: idle-audio watch | playing
+
+  watch    follow pactl and stop or start swayidle as playback starts and
+           stops. Run once per session from 40-autostart.conf.
+  playing  exit 0 if any sink is making sound. Takes a second per open
+           sink. Called from \`idle start\`.
+USAGE
+  exit 2
+}
+
+# Sound is any sample louder than 16 in 32767 during one second of the sink's
+# monitor, about -66 dBFS. A silent stream writes exact zeros, and the margin
+# above zero is for anything that dithers. Only RUNNING sinks get sampled,
+# since nothing else can be making sound. --latency-msec is what gets data out
+# inside the second at all: at parec's default buffering a one-second capture
+# exits before writing a single byte, and every sink reads as silent.
+playing() {
+  pactl list short sinks 2>/dev/null | awk '$NF == "RUNNING" { print $2 }' | {
+    while read -r sink; do
+      timeout 1 parec --latency-msec=100 -d "$sink.monitor" --raw --format=s16le --channels=1 2>/dev/null |
+        od -An -v -td2 -w2 |
+        awk '$1 > 16 || $1 < -16 { found = 1; exit } END { exit !found }' &&
+        exit 0
+    done
+    exit 1
+  }
+}
+
+# Streams coming and going are the only events pipewire-pulse sends around a
+# play or a pause. The sinks themselves emit nothing when they enter or leave
+# RUNNING, and a sink can settle to IDLE after the last stream event has gone
+# by, so five quiet seconds also count as a reason to look again. The leading
+# `init` line takes the first decision before any event arrives, for audio
+# that was already playing when this started.
+#
+# Client events are skipped because `playing` is itself a pactl client, and
+# reacting to those would have every check trigger the next one.
+follow() {
+  last=
+  { echo init; pactl subscribe 9>&-; } | while :; do
+    if read -r -t 5 line; then
+      case $line in
+        init|*" on sink-input #"*) ;;
+        *) continue ;;
+      esac
+    elif [ $? -le 128 ]; then
+      break
+    fi
+
+    now=$(playing && echo on || echo off)
+    [ "$now" = "$last" ] && continue
+    last=$now
+
+    if [ "$now" = on ]; then
+      "$IDLE" stop 9>&-
+    elif [ ! -e "$PRESENTING" ]; then
+      "$IDLE" start 9>&-
+    fi
+  done
+}
+
+watch() {
+  # One watcher per session. A second one is harmless but doubles every
+  # stop and start, and `exec` on a sway reload would otherwise stack them.
+  #
+  # Anything long-lived started from here gets fd 9 closed with `9>&-`. Both
+  # `pactl subscribe` and swayidle would otherwise inherit the lock and keep it
+  # after this watcher dies, and every watcher started after that would exit at
+  # once.
+  exec 9>"${XDG_RUNTIME_DIR:?}/idle-audio.lock"
+  flock -n 9 || exit 0
+
+  # pactl subscribe exits when pipewire-pulse restarts. Whatever state that
+  # leaves swayidle in, put the chain back before following again, so a dead
+  # subscription never means a session that stopped locking.
+  while :; do
+    follow || true
+    [ -e "$PRESENTING" ] || "$IDLE" start 9>&-
+    sleep 2
+  done
+}
+
+case ${1:-} in
+  watch)   watch ;;
+  playing) playing ;;
+  *)       usage ;;
+esac

@@ -1,0 +1,53 @@
+#!/bin/bash
+# Play MIDI files through fluidsynth, the only thing on this system that
+# renders them.
+#
+# Every graphical player here is a dead end, which is what this exists to route
+# around: Totem is the registered handler for audio/midi and its GStreamer
+# stack has midiparse with no synth element after it, mpv has no MIDI demuxer
+# at all, and VLC's fluidsynth plugin calls fluid_synth_set_sample_rate(),
+# which fluidsynth 2.5 removed.
+
+set -eu
+
+die() {
+  echo "midi-play: $1" >&2
+  exit 1
+}
+
+usage="usage: midi-play [-s SOUNDFONT] FILE.mid [FILE.mid ...]"
+
+# -s beats MIDI_SOUNDFONT beats the stock path, so a host whose soundfont lives
+# somewhere else can set the variable once in dotfiles/hosts/*/main.sh and
+# still pass -s to audition a different one.
+soundfont=${MIDI_SOUNDFONT:-/usr/share/soundfonts/default.sf2}
+
+# Leading colon to keep getopts quiet, so the diagnostics all come from die and
+# all start with the program name.
+while getopts :s: opt; do
+  case $opt in
+    s) soundfont=$OPTARG ;;
+    :) die "-$OPTARG needs a soundfont path" ;;
+    *) die "unknown option -$OPTARG; $usage" ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+# fluidsynth exits 0 whatever happens, a soundfont that isn't there and a MIDI
+# file that isn't there included, so every check worth having has to happen
+# before it runs.
+[ $# -gt 0 ] || die "$usage"
+command -v fluidsynth >/dev/null 2>&1 || die "fluidsynth is not installed"
+[ -r "$soundfont" ] || die "no soundfont at $soundfont"
+
+for f in "$@"; do
+  [ -r "$f" ] || die "can't read $f"
+done
+
+# -n because playing files needs no ALSA sequencer port, and -i so it plays
+# them and exits instead of dropping into its own shell.
+#
+# Gain gets a value because neither end of the range is usable: fluidsynth
+# defaults to 0.2, quiet enough on a sparse file to read as silence, and 1.0
+# clips once a file has every channel going at once.
+exec fluidsynth -ni -g "${MIDI_GAIN:-0.6}" "$soundfont" "$@"

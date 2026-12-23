@@ -140,9 +140,6 @@ keybinds clear-defaults=true {
     shared_except "locked" "pane" {
         bind "Alt P" { SwitchToMode "pane"; }
     }
-    shared_except "locked" "resize" {
-        bind "Alt n" { SwitchToMode "resize"; }
-    }
     shared_except "locked" "move" {
         bind "Ctrl h" { SwitchToMode "move"; }
     }
@@ -209,6 +206,13 @@ keybinds clear-defaults=true {
         bind "n" { GoToNextTab; SwitchToMode "normal"; }
         bind "o" { FocusNextPane; }
         bind "p" { GoToPreviousTab; SwitchToMode "normal"; }
+        bind "r" {
+            Run "ln" "-sfn" "/home/cam/sys_base/dotfiles/zellijconf.kdl" "/home/cam/.config/zellij/config.kdl" {
+                floating true
+                close_on_exit true
+            }
+            SwitchToMode "normal"
+        }
         bind "z" { ToggleFocusFullscreen; SwitchToMode "normal"; }
         bind "|" { NewPane "right"; SwitchToMode "normal"; }
     }

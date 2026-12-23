@@ -230,6 +230,17 @@ which is worth more than confirming each commit's separately.
 
 **Warning**: `jj split` is interactive and will hang in agent environments. To divide a commit, use `jj restore` to move changes out, then create separate commits manually.
 
+`jj restore` only moves whole files. When one file holds hunks for both
+halves, the split goes by hand, and the half that ends up in the child is the
+one that gets taken out:
+
+1. Copy the affected files somewhere outside the repo.
+2. With the commit as `@`, edit the child's hunks out of those files.
+3. `jj new -m "<child description>"`, then copy the saved files back in.
+
+A bookmark on the original commit stays on the parent, so move it to the child
+if it was meant to mark the tip.
+
 ### Absorbing Changes
 
 Automatically distribute changes to the commits that last modified those lines:
@@ -312,6 +323,9 @@ jj bookmark create my-feature -r@
 
 # Move bookmark to a different commit
 jj bookmark move my-feature --to <change-id>
+
+# Moving it to an ancestor is refused without this
+jj bookmark move my-feature --to <change-id> --allow-backwards
 
 # List bookmarks
 jj --no-pager bookmark list

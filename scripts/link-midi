@@ -1,0 +1,24 @@
+#!/bin/bash
+# Symlink midi-play into ~/.local/bin, which is on PATH.
+#
+# scripts/link can't do this. Its loop only knows how to map dotfiles/X to
+# ~/.X, and a command wants to land somewhere PATH already names, which is the
+# same reason scripts/link-sway is its own script.
+
+set -eu
+
+here=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+
+mkdir -p ~/.local/bin
+
+# Lifted from scripts/link-sway, down to leaving a correct link alone so that a
+# quiet rerun means nothing moved.
+link() {
+  if [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ]; then
+    return
+  fi
+  echo "$2 -> $1"
+  ln -sfn "$1" "$2"
+}
+
+link "$here/scripts/midi-play" ~/.local/bin/midi-play

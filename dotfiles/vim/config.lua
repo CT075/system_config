@@ -171,12 +171,20 @@ setup_highlights()
 -- becomes a tab, and :HarpoonEnter pulls in the harpoon list on top of that.
 -- Closing a tab never touches harpoon, so a second nvim in the same repo can't
 -- eat the persisted list.
-local tabs = {} -- absolute paths, in display order
+--
+-- A buffer with no file yet is a [new file] tab, keyed on its buffer number
+-- since there's no path to key on. Once it gets a name the number is swapped for
+-- the path in place (see reconcile()).
+local tabs = {} -- absolute paths or buffer numbers, in display order
+
+local function buf_value(buf)
+  local name = vim.api.nvim_buf_get_name(buf)
+  if name == "" then return buf end
+  return name
+end
 
 local function current_value()
-  local v = vim.api.nvim_buf_get_name(0)
-  if v == "" then return nil end
-  return v
+  return buf_value(vim.api.nvim_get_current_buf())
 end
 
 local function tab_index(value)
@@ -189,16 +197,61 @@ local function add_tab(value)
   if not tab_index(value) then tabs[#tabs + 1] = value end
 end
 
+-- Neither of the ways a blank buffer gets a name fires anything useful on that
+-- buffer. `:e foo` from an empty one reuses its number, firing BufDelete and
+-- BufWipeout for a buffer that survives. `:w foo` renames it with no BufEnter or
+-- BufFilePost at all. So rather than track events, numeric tabs get checked
+-- against the buffer list: gone or unlisted drops the tab, named swaps in the
+-- path (or drops it, if that path already has a tab).
+--
+-- A blank buffer can also stop being a file buffer at all. ranger.vim does
+-- `enew` and then `termopen` in the same buffer, so the [new file] tab would
+-- pick up a term:// name and outlive the terminal. Those get dropped too.
+local function reconcile()
+  local i = 1
+  while i <= #tabs do
+    local v = tabs[i]
+    if type(v) == "number" then
+      if not (vim.api.nvim_buf_is_valid(v) and vim.bo[v].buflisted)
+          or vim.bo[v].buftype ~= "" then
+        table.remove(tabs, i)
+      else
+        local name = vim.api.nvim_buf_get_name(v)
+        if name == "" then i = i + 1
+        elseif tab_index(name) then table.remove(tabs, i)
+        else tabs[i] = name; i = i + 1 end
+      end
+    else
+      i = i + 1
+    end
+  end
+end
+
+-- The blank buffer left behind after closing the last tab shouldn't come back as
+-- a [new file] tab of its own.
+local suppress_new = false
+local function blank()
+  suppress_new = true
+  vim.cmd("enew")
+  suppress_new = false
+end
+
 -- Harpooned files go through harpoon's select so the cursor lands where it was
 -- last left. Anything else is a plain :edit.
 local function open_value(value)
+  if type(value) == "number" then
+    vim.cmd.buffer(value)
+    return
+  end
   local list = harpoon:list()
   local _, idx = list:get_by_value(value)
   if idx then list:select(idx)
   else vim.cmd.edit(vim.fn.fnameescape(value)) end
 end
 
--- Drop a tab by value; if it's the current buffer, move like a tab.
+-- Drop a tab by value; if it's the current buffer, move like a tab. A [new file]
+-- with nothing in it is wiped on the way out, since there'd be no way back to it.
+-- One with unsaved text stays hidden, the same as a modified file would.
 local function tab_delete(value)
   local pos = tab_index(value)
   if not pos then return false end
@@ -207,7 +260,13 @@ local function tab_delete(value)
 
   if was_current then
     local target = tabs[pos] or tabs[pos - 1]
-    if target then open_value(target) else vim.cmd("enew") end
+    if target then open_value(target)
+    -- enew from an empty blank buffer is a no-op, so there's nothing to move to.
+    elseif type(value) ~= "number" then blank() end
+  end
+  if type(value) == "number" and vim.api.nvim_buf_is_valid(value)
+      and value ~= vim.api.nvim_get_current_buf() and not vim.bo[value].modified then
+    pcall(vim.api.nvim_buf_delete, value, {})
   end
   vim.cmd("redrawtabline")
   return true
@@ -223,7 +282,7 @@ local function close_current()
   end
 
   -- Untracked buffer (terminal, help, [No Name], etc.): move to a tab, drop it.
-  if #tabs > 0 then open_value(tabs[#tabs]) else vim.cmd("enew") end
+  if #tabs > 0 then open_value(tabs[#tabs]) else blank() end
 
   if vim.api.nvim_buf_is_valid(buf) and buf ~= vim.api.nvim_get_current_buf() then
     pcall(vim.api.nvim_buf_delete, buf, { force = false })
@@ -266,8 +325,7 @@ function _G.HarpoonTabline()
   local modified = {}
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     if vim.api.nvim_buf_is_loaded(b) and vim.bo[b].modified then
-      local n = vim.api.nvim_buf_get_name(b)
-      if n ~= "" then modified[n] = true end
+      modified[buf_value(b)] = true
     end
   end
 
@@ -275,11 +333,16 @@ function _G.HarpoonTabline()
   local function build_tab(value, active, i)
     local body = active and "%#HarpoonActive#" or "%#HarpoonInactive#"
 
-    local name = vim.fn.fnamemodify(value, ":t")
-    if name == "" then name = "[No Name]" end
+    local name, is_mod
+    if type(value) == "number" then
+      name, is_mod = "[new file]", modified[value]
+    else
+      name = vim.fn.fnamemodify(value, ":t")
+      is_mod = modified[vim.fn.fnamemodify(value, ":p")]
+    end
 
     local right
-    if modified[vim.fn.fnamemodify(value, ":p")] then
+    if is_mod then
       right = (active and "%#HarpoonModActive#" or "%#HarpoonModInactive#") .. "\u{25CF}" .. body
     else
       right = "\u{2715}" -- ✗
@@ -329,7 +392,7 @@ vim.api.nvim_create_user_command("HarpoonEnter", function()
     if not vim.tbl_contains(merged, v) then merged[#merged + 1] = v end
   end
   tabs = merged
-  if not current_value() then open_value(tabs[1]) end
+  if vim.api.nvim_buf_get_name(0) == "" then open_value(tabs[1]) end
   vim.cmd("redrawtabline")
 end, { desc = "Populate the tabline from the harpoon list" })
 
@@ -359,12 +422,43 @@ local grp = vim.api.nvim_create_augroup("HarpoonTabline", { clear = true })
 vim.api.nvim_create_autocmd("BufEnter", {
   group = grp,
   callback = function(args)
-    if vim.bo[args.buf].buftype ~= "" then return end
-    if vim.api.nvim_buf_get_name(args.buf) == "" then return end
-    local val = current_value()
-    if tab_index(val) then return end
-    add_tab(val)
+    reconcile()
+    local buf = args.buf
+    if vim.bo[buf].buftype ~= "" then return end
+    local name = vim.api.nvim_buf_get_name(buf)
+    -- `nvim .` and `:e dir` land in a directory buffer that ranger.vim
+    -- immediately replaces with its terminal.
+    if name ~= "" and vim.fn.isdirectory(name) == 1 then return end
+    if name == "" then
+      -- Plugin scratch buffers are usually unlisted or in a float.
+      if suppress_new or not vim.bo[buf].buflisted then return end
+      if vim.api.nvim_win_get_config(0).relative ~= "" then return end
+    end
+    add_tab(buf_value(buf))
     vim.cmd("redrawtabline")
+  end,
+})
+
+-- The untracked blank buffer left by closing the last tab only gets its name
+-- from a write, which fires no BufEnter.
+vim.api.nvim_create_autocmd("BufWritePost", {
+  group = grp,
+  callback = function(args)
+    reconcile()
+    if vim.bo[args.buf].buftype == "" and vim.bo[args.buf].buflisted then
+      add_tab(buf_value(args.buf))
+    end
+  end,
+})
+
+-- Deferred, because the buffer being deleted may be about to be reused.
+vim.api.nvim_create_autocmd({ "BufDelete", "BufWipeout", "BufWritePost", "BufFilePost", "TermOpen" }, {
+  group = grp,
+  callback = function()
+    vim.schedule(function()
+      reconcile()
+      vim.cmd("redrawtabline")
+    end)
   end,
 })
 

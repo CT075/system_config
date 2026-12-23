@@ -1,3 +1,4 @@
 *.swp
 .jj
 Session.vim
+.ignore

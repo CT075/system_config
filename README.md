@@ -15,6 +15,10 @@ bootstrap itself:
     scripts/link-sway      # symlinks ~/.config/sway, i3status, kanshi, swaync
     scripts/install-hooks  # core.hooksPath -> hooks/, so pulls relink
 
+On any host, one more, for the same reason:
+
+    scripts/link-midi      # midi-play onto PATH
+
 After that the linker reruns itself: it links the `~/.config/sway/environment`
 that start-sway sources before launching sway, and hooks/ reruns it on every
 pull, merge and branch switch. A link added by a later commit lands without

@@ -1,6 +1,6 @@
 export HOST_FILES=(  )
 
-export FZF_DEFAULT_COMMAND='rg --files --hidden'
+export FZF_DEFAULT_COMMAND='rg --files --hidden --glob "!.git"'
 
 export PATH=$PATH:/home/cam/.local/bin
 source "$HOME/.cargo/env"

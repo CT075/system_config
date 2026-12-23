@@ -65,6 +65,7 @@ link "$here/dotfiles/sway/config.d" ~/.config/sway/config.d
 link "$here/scripts/swaylock" ~/.config/sway/lock
 link "$here/scripts/idle" ~/.config/sway/idle
 link "$here/scripts/live" ~/.config/sway/live
+link "$here/scripts/idle-audio" ~/.config/sway/idle-audio
 link "$here/scripts/idle-suspend" ~/.config/sway/idle-suspend
 link "$here/scripts/display" ~/.config/sway/display
 link "$here/scripts/present" ~/.config/sway/present
